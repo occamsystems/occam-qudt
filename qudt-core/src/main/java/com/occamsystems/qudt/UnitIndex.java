@@ -618,6 +618,35 @@ public class UnitIndex {
     return unit;
   }
 
+  /**
+   * Lists the units, predefined and runtime-registered, associated with any of the specified kinds.
+   * Kinds can be named (e.g. Mass, case-insensitive) or identified by dimension vector index code
+   * (e.g. M1). Matching uses each unit's own quantity kinds (QUDT's hasQuantityKind), so units that
+   * merely share a dimension vector with a kind are not included, nor are units with no kinds.
+   *
+   * @param kinds The kinds, by name and/or index code.
+   * @return The matching units, each listed once; empty if none match.
+   */
+  public List<LiteralUnit> unitsOfKind(String... kinds) {
+    return this.units()
+        .filter(
+            u ->
+                u.quantityKinds() != null
+                    && Arrays.stream(u.quantityKinds())
+                        .anyMatch(
+                            qk -> {
+                              for (String kind : kinds) {
+                                if (qk.label().equalsIgnoreCase(kind)
+                                    || qk.dimensionVector().indexCode().equalsIgnoreCase(kind)) {
+                                  return true;
+                                }
+                              }
+                              return false;
+                            }))
+        .distinct()
+        .toList();
+  }
+
   public void registerUnit(LiteralUnit unit) {
     this.runtimeUnits.computeIfAbsent(
         unit.dv().indexCode(),

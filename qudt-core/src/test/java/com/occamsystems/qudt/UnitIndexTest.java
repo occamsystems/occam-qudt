@@ -7,6 +7,7 @@ import com.occamsystems.qudt.predefined.units.L1M1Units;
 import com.occamsystems.qudt.predefined.units.L1T_1Units;
 import com.occamsystems.qudt.predefined.units.L1T_2Units;
 import com.occamsystems.qudt.predefined.units.L1Units;
+import com.occamsystems.qudt.predefined.units.L2M1T_2Units;
 import com.occamsystems.qudt.predefined.units.L2T_2Units;
 import com.occamsystems.qudt.predefined.units.L3Units;
 import com.occamsystems.qudt.predefined.units.L5Units;
@@ -224,5 +225,49 @@ class UnitIndexTest {
     Assertions.assertEquals(H1Units.DEG_C.u, unit);
     unit = index.parseUnitOfKind("C", "temperature");
     Assertions.assertEquals(H1Units.DEG_C.u, unit);
+  }
+
+  @Test
+  void unitsOfKindByName() {
+    UnitIndex index = new UnitIndex();
+    List<LiteralUnit> mass = index.unitsOfKind("Mass");
+    Assertions.assertTrue(mass.contains(M1Units.KiloGM.u));
+    Assertions.assertTrue(mass.contains(M1Units.GM.u));
+    Assertions.assertTrue(mass.contains(M1Units.LB.u));
+    // Same dimension vector, but not tagged as Mass.
+    Assertions.assertFalse(mass.contains(M1Units.Da.u));
+    Assertions.assertEquals(mass, index.unitsOfKind("mass"));
+    Assertions.assertTrue(mass.stream().allMatch(u -> u.dv().equals(M1Units.KiloGM.u.dv())));
+  }
+
+  @Test
+  void unitsOfKindDistinguishesKindsSharingDimensionVector() {
+    UnitIndex index = new UnitIndex();
+    List<LiteralUnit> energy = index.unitsOfKind("Energy");
+    List<LiteralUnit> torque = index.unitsOfKind("Torque");
+    Assertions.assertTrue(energy.contains(L2M1T_2Units.J.u));
+    Assertions.assertFalse(energy.contains(L2M1T_2Units.N_M.u));
+    Assertions.assertTrue(torque.contains(L2M1T_2Units.N_M.u));
+    Assertions.assertFalse(torque.contains(L2M1T_2Units.J.u));
+  }
+
+  @Test
+  void unitsOfKindByIndexCodeAndMultipleKinds() {
+    UnitIndex index = new UnitIndex();
+    List<LiteralUnit> m1 = index.unitsOfKind("M1");
+    Assertions.assertTrue(m1.contains(M1Units.KiloGM.u));
+    Assertions.assertTrue(m1.contains(M1Units.Da.u));
+
+    List<LiteralUnit> both = index.unitsOfKind("Mass", "Temperature");
+    Assertions.assertTrue(both.contains(M1Units.KiloGM.u));
+    Assertions.assertTrue(both.contains(H1Units.DEG_C.u));
+    Assertions.assertEquals(both.size(), both.stream().distinct().count());
+  }
+
+  @Test
+  void unitsOfKindNoMatch() {
+    UnitIndex index = new UnitIndex();
+    Assertions.assertTrue(index.unitsOfKind("NotAKind").isEmpty());
+    Assertions.assertTrue(index.unitsOfKind().isEmpty());
   }
 }
