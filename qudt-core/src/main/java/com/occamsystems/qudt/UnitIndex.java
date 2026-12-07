@@ -11,13 +11,16 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
@@ -565,6 +568,19 @@ public class UnitIndex {
    * @return The parsed quantity, unitless if no matching unit is found.
    */
   public QuantityValue parseQuantityOfKind(String qtyString, String... kinds) {
+    return parseQuantity(qtyString, Arrays.asList(kinds));
+  }
+
+  /**
+   * Parses a quantity from among the specified kinds, matching its unit as {@link
+   * #parseUnitOfKind(String, Collection)} does. If no matching unit is found, the value will be
+   * returned unitless.
+   *
+   * @param qtyString The quantity string.
+   * @param kinds The allowed kinds, by name and/or index code, in order of preference.
+   * @return The parsed quantity, unitless if no matching unit is found.
+   */
+  public QuantityValue parseQuantity(String qtyString, Collection<String> kinds) {
     Matcher matcher = QTY_PATTERN.matcher(qtyString);
     if (matcher.find()) {
       String valueString = matcher.group("value");
@@ -583,39 +599,96 @@ public class UnitIndex {
   }
 
   /**
-   * Parses a unit from among the specified kinds. Kinds can be named (e.g. Temperature) or
-   * identified by index code (e.g. H1). If no matching unit is found, UNITLESS will be returned.
+   * Parses a unit from among the specified kinds. See {@link #parseUnitOfKind(String, Collection)}.
    *
    * @param unitString The unit symbol.
-   * @param kinds The allowed kinds, by name and/or index code.
+   * @param kinds The allowed kinds, by name and/or index code, in order of preference.
    * @return The parsed unit, or UNITLESS if no matching unit is found.
    */
   public Unit parseUnitOfKind(String unitString, String... kinds) {
-    Unit unit;
-    Optional<LiteralUnit> match =
+    return parseUnitOfKind(unitString, Arrays.asList(kinds));
+  }
+
+  /**
+   * Symbol comparisons for kind-restricted parsing, strictest first. Because the candidates are
+   * limited to the requested kinds, looser comparisons than exactMatch uses are safe as fallbacks.
+   */
+  private static final List<BiPredicate<String, String>> KIND_MATCH_TIERS =
+      List.of(
+          // Exact symbol, or its keyboard form (°C as degC, μg as ug).
+          (in, sym) -> in.equals(sym) || in.equals(toKeyboardChars(sym)),
+          // Degree marker optional: C or degC for °C.
+          (in, sym) -> sansDegreeMarker(in).equals(sansDegreeMarker(toKeyboardChars(sym))),
+          // Case-insensitive versions of the above.
+          (in, sym) -> in.equalsIgnoreCase(sym) || in.equalsIgnoreCase(toKeyboardChars(sym)),
+          (in, sym) ->
+              sansDegreeMarker(in).equalsIgnoreCase(sansDegreeMarker(toKeyboardChars(sym))),
+          // Qualifiers optional: lb for lbm or lbf, oz for ozf, oz for oz{Troy}.
+          (in, sym) ->
+              sansQualifiers(sansDegreeMarker(toKeyboardChars(in)))
+                  .equalsIgnoreCase(sansQualifiers(sansDegreeMarker(toKeyboardChars(sym)))));
+
+  private static final Pattern ANNOTATION = Pattern.compile("\\{[^}]*}");
+  private static final Pattern MASS_FORCE_QUALIFIER =
+      Pattern.compile("(?<![A-Za-z])([A-Za-z]{2,})[fm](?![A-Za-z])");
+
+  private static String sansDegreeMarker(String symbol) {
+    return symbol.replace("°", "").replace("deg", "");
+  }
+
+  private static String sansQualifiers(String symbol) {
+    return MASS_FORCE_QUALIFIER.matcher(ANNOTATION.matcher(symbol).replaceAll("")).replaceAll("$1");
+  }
+
+  /**
+   * Parses a unit from among the specified kinds. Kinds can be named (e.g. Temperature) or
+   * identified by index code (e.g. H1). Matching is more permissive than exactMatch, since the
+   * candidates are restricted: the degree marker is optional (C for °C), case is ignored when no
+   * case-sensitive match exists, and mass/force qualifiers and annotations are optional (lb is lbm
+   * for Mass, lbf for Force). Stricter matches always win.
+   *
+   * <p>Units QUDT associates with a requested kind are considered first, in the order the kinds are
+   * given, so "lb" resolves to lbm for (Mass, Force) and lbf for (Force, Mass). Only if none match
+   * are other units sharing a kind's dimension vector considered.
+   *
+   * @param unitString The unit symbol.
+   * @param kinds The allowed kinds, by name and/or index code, in order of preference.
+   * @return The parsed unit, or UNITLESS if no matching unit is found.
+   */
+  public Unit parseUnitOfKind(String unitString, Collection<String> kinds) {
+    String input = unitString.strip();
+    if (input.isEmpty()) {
+      return D1Units.UNITLESS.u;
+    }
+
+    Set<LiteralUnit> tagged = new LinkedHashSet<>();
+    for (String kind : kinds) {
+      tagged.addAll(unitsOfKind(kind));
+    }
+    Set<DimensionVector> dvs =
         Arrays.stream(QuantityKinds.values())
             .map(qke -> qke.qk)
-            .filter(
-                qk -> {
-                  for (int i = 0; i < kinds.length; i++) {
-                    if (qk.dimensionVector.indexCode().equalsIgnoreCase(kinds[i])
-                        || qk.label().equalsIgnoreCase(kinds[i])) {
-                      return true;
-                    }
-                  }
-                  return false;
-                })
-            .map(qk -> Units.byDV.get(qk.dimensionVector.indexCode()))
-            .distinct()
-            .flatMap(Arrays::stream)
-            .filter(
-                u ->
-                    unitString.equalsIgnoreCase(u.symbol())
-                        || unitString.equalsIgnoreCase(toKeyboardChars(u.symbol()))
-                        || unitString.equalsIgnoreCase(sansDegree(u.symbol())))
-            .findAny();
-    unit = match.orElse(D1Units.UNITLESS.u);
-    return unit;
+            .filter(qk -> kinds.stream().anyMatch(kind -> matchesKind(qk, kind)))
+            .map(QuantityKind::dimensionVector)
+            .collect(Collectors.toSet());
+    List<LiteralUnit> untagged =
+        units().filter(u -> dvs.contains(u.dv()) && !tagged.contains(u)).toList();
+
+    for (Collection<LiteralUnit> candidates : List.of(tagged, untagged)) {
+      for (BiPredicate<String, String> tier : KIND_MATCH_TIERS) {
+        for (LiteralUnit u : candidates) {
+          if (tier.test(input, u.symbol())) {
+            return u;
+          }
+        }
+      }
+    }
+    return D1Units.UNITLESS.u;
+  }
+
+  private static boolean matchesKind(QuantityKind qk, String kind) {
+    return qk.label().equalsIgnoreCase(kind)
+        || qk.dimensionVector().indexCode().equalsIgnoreCase(kind);
   }
 
   /**
@@ -633,16 +706,7 @@ public class UnitIndex {
             u ->
                 u.quantityKinds() != null
                     && Arrays.stream(u.quantityKinds())
-                        .anyMatch(
-                            qk -> {
-                              for (String kind : kinds) {
-                                if (qk.label().equalsIgnoreCase(kind)
-                                    || qk.dimensionVector().indexCode().equalsIgnoreCase(kind)) {
-                                  return true;
-                                }
-                              }
-                              return false;
-                            }))
+                        .anyMatch(qk -> Arrays.stream(kinds).anyMatch(k -> matchesKind(qk, k))))
         .distinct()
         .toList();
   }

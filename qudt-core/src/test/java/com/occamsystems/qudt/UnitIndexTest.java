@@ -1,6 +1,7 @@
 package com.occamsystems.qudt;
 
 import com.occamsystems.qudt.predefined.units.A1Units;
+import com.occamsystems.qudt.predefined.units.D1Units;
 import com.occamsystems.qudt.predefined.units.H1Units;
 import com.occamsystems.qudt.predefined.units.L1M1T_2Units;
 import com.occamsystems.qudt.predefined.units.L1M1Units;
@@ -269,5 +270,65 @@ class UnitIndexTest {
     UnitIndex index = new UnitIndex();
     Assertions.assertTrue(index.unitsOfKind("NotAKind").isEmpty());
     Assertions.assertTrue(index.unitsOfKind().isEmpty());
+  }
+
+  @Test
+  void parseUnitOfKindTemperatureDegreeOptional() {
+    UnitIndex index = new UnitIndex();
+    for (String s : List.of("C", "c", "degC", "°C", " C ")) {
+      Assertions.assertEquals(H1Units.DEG_C.u, index.parseUnitOfKind(s, "Temperature"), s);
+    }
+    Assertions.assertEquals(H1Units.DEG_F.u, index.parseUnitOfKind("F", "Temperature"));
+    Assertions.assertEquals(H1Units.K.u, index.parseUnitOfKind("K", "Temperature"));
+  }
+
+  @Test
+  void parseUnitOfKindPoundsByKind() {
+    UnitIndex index = new UnitIndex();
+    Assertions.assertEquals(M1Units.LB.u, index.parseUnitOfKind("lb", "Mass"));
+    Assertions.assertEquals(L1M1T_2Units.LB_F.u, index.parseUnitOfKind("lb", "Force"));
+    // Kind order sets preference when both kinds could match.
+    Assertions.assertEquals(M1Units.LB.u, index.parseUnitOfKind("lb", "Mass", "Force"));
+    Assertions.assertEquals(L1M1T_2Units.LB_F.u, index.parseUnitOfKind("lb", "Force", "Mass"));
+    // An explicit qualifier wins over kind order.
+    Assertions.assertEquals(L1M1T_2Units.LB_F.u, index.parseUnitOfKind("lbf", "Mass", "Force"));
+    Assertions.assertEquals(M1Units.OZ.u, index.parseUnitOfKind("oz", "Mass"));
+    Assertions.assertEquals(L1M1T_2Units.OZ_F.u, index.parseUnitOfKind("oz", "Force"));
+  }
+
+  @Test
+  void parseUnitOfKindQualifiersInCompoundSymbols() {
+    UnitIndex index = new UnitIndex();
+    Assertions.assertEquals(L2M1T_2Units.LB_F_FT.u, index.parseUnitOfKind("lb·ft", "Torque"));
+    Assertions.assertEquals(L2M1T_2Units.FT_LB_F.u, index.parseUnitOfKind("ft*lb", "Torque"));
+  }
+
+  @Test
+  void parseUnitOfKindPrefersCaseSensitiveMatch() {
+    UnitIndex index = new UnitIndex();
+    Assertions.assertEquals(M1Units.MilliGM.u, index.parseUnitOfKind("mg", "Mass"));
+    Assertions.assertEquals(M1Units.MegaGM.u, index.parseUnitOfKind("Mg", "Mass"));
+  }
+
+  @Test
+  void parseUnitOfKindNoMatch() {
+    UnitIndex index = new UnitIndex();
+    Assertions.assertEquals(D1Units.UNITLESS.u, index.parseUnitOfKind("lb", "Temperature"));
+    Assertions.assertEquals(D1Units.UNITLESS.u, index.parseUnitOfKind("", "Mass"));
+  }
+
+  @Test
+  void parseQuantityWithKindList() {
+    UnitIndex index = new UnitIndex();
+    QuantityValue force = index.parseQuantity("5 lb", List.of("Force"));
+    Assertions.assertEquals(5, force.value());
+    Assertions.assertEquals(L1M1T_2Units.LB_F.u, force.unit());
+
+    QuantityValue temp = index.parseQuantity("1,000 C", List.of("Mass", "Temperature"));
+    Assertions.assertEquals(1000, temp.value(), 1e-9);
+    Assertions.assertEquals(H1Units.DEG_C.u, temp.unit());
+
+    QuantityValue unitless = index.parseQuantity("7", List.of("Mass"));
+    Assertions.assertEquals(D1Units.UNITLESS.u, unitless.unit());
   }
 }
